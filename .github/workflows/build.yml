@@ -1,0 +1,90 @@
+name: Build UEFI Hidden Performance Unlocker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+
+      - name: Compile Bare-Metal UEFI App, CLI & Native Win32 GUI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path bin | Out-Null
+
+          zig cc -target x86_64-uefi -nostdlib -std=c11 -O2 -Wall -Wextra -mno-stack-arg-probe `
+            src/uefi/uefi_perf_audit.c -o bin/uefi-perf-audit.efi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $bytes = [System.IO.File]::ReadAllBytes("bin/uefi-perf-audit.efi")
+          $peOff = [BitConverter]::ToUInt32($bytes, 0x3C)
+          $machine = [BitConverter]::ToUInt16($bytes, $peOff + 4)
+          $optMagic = [BitConverter]::ToUInt16($bytes, $peOff + 24)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $peOff + 24 + 68)
+          if ($machine -ne 0x8664 -or $optMagic -ne 0x20B -or $subsystem -ne 10) {
+            throw ("Invalid EFI PE header: machine=0x{0:X} magic=0x{1:X} subsystem={2}" -f $machine, $optMagic, $subsystem)
+          }
+
+          zig cc -target x86_64-windows-gnu -std=c11 -O2 -s -Wall -Wextra `
+            src/win/uefi_perf_tool.c -o bin/uefi-perf-tool.exe -ladvapi32 -lkernel32 -lshell32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          zig cc -target x86_64-windows-gnu -std=c11 -O2 -s -Wall -Wextra "-Wl,--subsystem,windows" `
+            src/win/uefi_perf_gui.c -o bin/uefi-perf-gui.exe -lcomctl32 -lcomdlg32 -luser32 -lgdi32 -ladvapi32 -lkernel32 -lshell32
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $guiBytes = [System.IO.File]::ReadAllBytes("bin/uefi-perf-gui.exe")
+          $guiPe = [BitConverter]::ToUInt32($guiBytes, 0x3C)
+          $guiSub = [BitConverter]::ToUInt16($guiBytes, $guiPe + 24 + 68)
+          if ($guiSub -ne 2) {
+            throw "Expected WINDOWS_GUI subsystem (2), got $guiSub"
+          }
+
+          $manifestXml = @'
+          <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+          <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+            <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="UefiPerfUnlocker.GUI" type="win32"/>
+            <description>UEFI Hidden Performance Unlocker</description>
+            <dependency>
+              <dependentAssembly>
+                <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+                                  processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+              </dependentAssembly>
+            </dependency>
+            <application xmlns="urn:schemas-microsoft-com:asm.v3">
+              <windowsSettings>
+                <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+                <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+              </windowsSettings>
+            </application>
+          </assembly>
+          '@
+          Set-Content -Path bin/uefi-perf-gui.exe.manifest -Value $manifestXml -Encoding UTF8
+
+          .\bin\uefi-perf-tool.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Get-FileHash -Algorithm SHA256 bin/* | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uefi-perf-unlocker-win64
+          path: |
+            bin/uefi-perf-audit.efi
+            bin/uefi-perf-tool.exe
+            bin/uefi-perf-gui.exe
+            bin/uefi-perf-gui.exe.manifest
+            README.md
+            LICENSE
+            llms.txt
+            docs/*
