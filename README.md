@@ -1,4 +1,4 @@
-# Pre-Boot UEFI Hidden Performance Auditor & Unlocker (`v1.0.0`)
+# Pre-Boot UEFI Hidden Performance Auditor & Unlocker (`v1.0.1`)
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
 [![Target: x86_64 UEFI](https://img.shields.io/badge/Target-x86__64%20UEFI%20%2B%20Win64-0078D6.svg)](#quick-start)
@@ -40,9 +40,9 @@ Windows GUI / CLI (Admin)
        ▼  (Clean Windows Restart - no F12 key mashing)
 Pre-Boot UEFI App (uefi-perf-audit.efi, pre-EndOfDxe)
   4. Immediately deletes pending.bin FIRST (anti-boot-loop guarantee)
-  5. Checks Dell EC 0x0E9A recovery latch + exports live HII/IFR offsets
-  6. Cross-checks HII offsets/widths, saves PerfBak_* NVRAM backups, applies & readback-verifies
-  7. Writes \EFI\UEFI-PERF-UNLOCK\last-result.txt + cold-reboots straight back to Windows (~2s)
+  5. Checks Dell `EC 0x0E9A` (`EcStorageAgentDxe` + `DellVariable2Dxe` fallback; auto-clears `0x0E9A -> 0x00` with readback verify if latched) & exports live HII/IFR offsets
+  6. Cross-checks HII offsets/widths, saves `PerfBak_*` NVRAM backups, applies & readback-verifies
+  7. Logs `PEI BootMode`, `MSR 0x194`/`0xE2`, `EC 0x0E9A` & op results to `\EFI\UEFI-PERF-UNLOCK\last-result.txt`, then cold-reboots straight back to Windows (~2s)
 ```
 
 ### Files
@@ -85,7 +85,7 @@ Applied together via **Tier 1 Desktop** in GUI (`Apply & Reboot Now`) or `uefi-p
 - **System & Firmware (`8`):** `Above 4GB MMIO` (`SaSetup[0x0FA]`, SAFE-EDIT), `CFG Lock` (`CpuSetup[0x03E]`, SAFE-EDIT), `Overclocking Lock` (`CpuSetup[0x0DA]`, SAFE-EDIT), `SA GV` (`SaSetup[0x14B]`, SAFE-EDIT), `Realtime Memory Timing` (`SaSetup[0x206]`, SAFE-EDIT), `Resizable BAR` (if exposed by OEM HII), `PEG0 Max Payload size` (`SaSetup[0x07D]`, READ-ONLY), `Tcc Activation Offset` (`CpuSetup[0x07A]`, READ-ONLY).
 - **DDR4 Memory Profile & Timings (`11`, READ-ONLY Audit):** `Memory profile` (`SaSetup[0x134]`), `tCL` (`0x010`), `tRAS` (`0x014`), `tRCD/tRP` (`0x016`), `tREFI` (`0x017`), `tRFC` (`0x019`), `tFAW` (`0x012`), `tRRD_L` (`0x01C`), `tRRD_S` (`0x01D`), `tWR` (`0x01F`), `NMode` (`0x023`).
 
-> **Dell G15 5510 Note:** If you previously entered `Ctrl+Esc` BIOS Recovery, Dell EC latches `0x0E9A = 1`, which causes PEI `Mode 4` to wipe custom Setup edits on reboot. `uefi-perf-audit.efi` checks and reports `EC 0x0E9A` in every boot screen and `last-result.txt` — clear it first with [Dell-G15-5510-CPU-Undervolt-Unlock](https://github.com/SimphiweGithub/Dell-G15-5510-CPU-Undervolt-Unlock).
+> **Dell G15 5510 Note (`v1.0.1` Auto-Heal):** Entering `Ctrl+Esc` BIOS Recovery or performing a 30-second Power-Button RTC/CMOS reset latches Dell EC property **`0x0E9A = 1`**, which makes PEI `Mode 4` reset custom `Setup`/`CpuSetup`/`PchSetup`/`SaSetup` edits back to stock on every boot. Since **`v1.0.1`**, `uefi-perf-audit.efi` checks both `EcStorageAgentDxe` and `DellVariable2Dxe`, automatically clears `EC 0x0E9A -> 0x00` with readback verification before applying NVRAM edits during both one-shot `BootNext` and interactive `[D]` runs (zero `F12` needed), and records `PEI BootMode`, `MSR 0x194`, `MSR 0xE2`, and `EC 0x0E9A` diagnostics in `last-result.txt`. See also [Dell-G15-5510-CPU-Undervolt-Unlock](https://github.com/SimphiweGithub/Dell-G15-5510-CPU-Undervolt-Unlock).
 
 ---
 

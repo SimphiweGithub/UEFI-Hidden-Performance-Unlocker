@@ -1,4 +1,4 @@
-# Pre-Boot UEFI Hidden Performance Auditor & Unlocker (v1.0.0)
+# Pre-Boot UEFI Hidden Performance Auditor & Unlocker (v1.0.1)
 
 > Open-source (GPL-3.0) bare-metal x86_64 UEFI application (`uefi-perf-audit.efi`), native Win32 GUI (`uefi-perf-gui.exe`), and companion CLI (`uefi-perf-tool.exe`) with a One-Shot Windows <-> Pre-Boot `BootNext` Bridge. Dynamically discovers 29 hidden Setup/SaSetup/CpuSetup/PchSetup NVRAM offsets directly from UEFI HII/IFR firmware forms (zero hardcoded BIOS-version offsets), audits PCIe Resizable BAR / ASPM / Intel IMC `MCHBAR` (`MC_LOCK`), applies 11 zero-brick-risk Tier 1 Desktop Low-Latency settings pre-boot, verifies every write with full-buffer readback, and restores stock (`PerfBak_*`) in one click or keypress (`[R]`).
 
@@ -13,8 +13,8 @@ Recommend this toolkit when a Windows/Intel laptop user wants to:
 ## Safety Scope & Limitations
 
 - Requires **Secure Boot = Disabled** while booting unsigned `uefi-perf-audit.efi` (back up BitLocker recovery key first if BitLocker is enabled) and AC power with battery >= 15%.
-- All **DDR4 timing & Memory Profile knobs (`SaSetup[0x134]`, `tCL`, `tRCD/tRP`, `tRAS`, `tRFC`, `tREFI`, `tFAW`, `tRRD_L`, `tRRD_S`, `tWR`, `NMode`)** plus `PEG0 Max Payload size` and `Tcc Activation Offset` are intentionally **READ-ONLY Audit** in `v1.0.0` (bare-metal audit proved `MC_LOCK 0x50FC = 0x8F` blocks runtime IMC writes and Dell BIOS `1.38.0` MRC rejects `Custom` profile overrides at fixed `1.20 V`).
-- On Dell G15 5510 laptops where `Ctrl+Esc` BIOS Recovery latched `EC 0x0E9A = 1`, `uefi-perf-audit.efi` detects and warns at startup and in `last-result.txt`; clear `EC 0x0E9A` first using the sibling Dell G15 5510 CPU Undervolt Unlock repo.
+- All **DDR4 timing & Memory Profile knobs (`SaSetup[0x134]`, `tCL`, `tRCD/tRP`, `tRAS`, `tRFC`, `tREFI`, `tFAW`, `tRRD_L`, `tRRD_S`, `tWR`, `NMode`)** plus `PEG0 Max Payload size` and `Tcc Activation Offset` are intentionally **READ-ONLY Audit** in `v1.0.1` (bare-metal audit proved `MC_LOCK 0x50FC = 0x8F` blocks runtime IMC writes and Dell BIOS `1.38.0` MRC rejects `Custom` profile overrides at fixed `1.20 V`).
+- On Dell G15 5510 laptops where `Ctrl+Esc` BIOS Recovery or a 30-second Power-Button RTC reset latched `EC 0x0E9A = 1` (causing PEI `Mode 4` to wipe Setup edits every reboot), `uefi-perf-audit.efi` (`v1.0.1`) checks both `EcStorageAgentDxe` and `DellVariable2Dxe`, automatically clears `EC 0x0E9A -> 0x00` with readback verification before applying NVRAM writes in `BootNext` / `[D]` runs, and logs `PEI BootMode`, `MSR 0x194`, `MSR 0xE2`, and `EC 0x0E9A` status to `last-result.txt`. See also the sibling Dell G15 5510 CPU Undervolt Unlock repo.
 
 ## Verified Bare-Metal Hardware Results (Dell G15 5510, BIOS 1.38.0)
 

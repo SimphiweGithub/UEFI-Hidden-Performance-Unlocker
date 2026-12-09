@@ -1,5 +1,5 @@
 /*
- * uefi_perf_gui.c - Light Tabbed Win32 GUI + One-Shot Pre-Boot Bridge (v1.0.0)
+ * uefi_perf_gui.c - Light Tabbed Win32 GUI + One-Shot Pre-Boot Bridge (v1.0.1)
  *
  * Tabs:
  *   0: PCIe & GPU      - Tier 1 GPU/DMI/PCIe link latency knobs
@@ -969,7 +969,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShowC
     int pos_y = wa.top + ((wa.bottom - wa.top - win_h) / 2);
 
     g_app.hwnd_main = CreateWindowExW(0, L"UefiPerfMainWinV2",
-                                      L"UEFI Hidden Performance Unlocker v1.0.0 (One-Shot Pre-Boot Bridge)",
+                                      L"UEFI Hidden Performance Unlocker v1.0.1 (One-Shot Pre-Boot Bridge)",
                                       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, pos_x, pos_y, win_w, win_h,
                                       NULL, NULL, hInst, NULL);
     if (!g_app.hwnd_main) return 1;

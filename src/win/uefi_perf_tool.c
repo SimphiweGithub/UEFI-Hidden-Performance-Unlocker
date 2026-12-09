@@ -741,7 +741,7 @@ static int cmd_unstage(void) {
 }
 
 static void print_usage(void) {
-    printf("uefi-perf-tool.exe v1.0.0 - Pre-Boot UEFI Hidden Performance Auditor & Unlocker CLI\n\n");
+    printf("uefi-perf-tool.exe v1.0.1 - Pre-Boot UEFI Hidden Performance Auditor & Unlocker CLI\n\n");
     printf("Usage:\n");
     printf("  uefi-perf-tool.exe status                              Read-only hardware, Secure Boot & GPU BAR1 check\n");
     printf("  uefi-perf-tool.exe parse-hii <file>                    Parse Setup .efi or HII dump dynamically via IFR\n");

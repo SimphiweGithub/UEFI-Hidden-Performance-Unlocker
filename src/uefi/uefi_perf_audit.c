@@ -203,6 +203,8 @@ _Static_assert(offsetof(EFI_FILE, flush) == 80, "file.flush offset");
 _Static_assert(offsetof(EFI_SYSTEM, con_out) == 64, "con_out offset");
 _Static_assert(offsetof(EFI_SYSTEM, runtime) == 88, "runtime offset");
 _Static_assert(offsetof(EFI_SYSTEM, boot) == 96, "boot offset");
+_Static_assert(offsetof(EFI_SYSTEM, num_table_entries) == 104, "num_table_entries offset");
+_Static_assert(offsetof(EFI_SYSTEM, config_table) == 112, "config_table offset");
 _Static_assert(offsetof(EFI_BOOT, allocate_pool) == 64, "allocate_pool offset");
 _Static_assert(offsetof(EFI_BOOT, free_pool) == 72, "free_pool offset");
 _Static_assert(offsetof(EFI_BOOT, create_event) == 80, "create_event offset");
@@ -221,6 +223,7 @@ static const EFI_GUID simple_fs_guid    = {0x0964e5b22, 0x6459, 0x11d2, {0x8e,0x
 static const EFI_GUID ec_agent_guid     = {0x00c051df, 0x0e01, 0x4640, {0xbc,0xdb,0xfa,0xcb,0x21,0x78,0x85,0xb0}};
 static const EFI_GUID dell_var2_guid    = {0x71db7b7e, 0x4165, 0x48fa, {0xac,0x9d,0xf9,0xaf,0x4c,0xef,0xc5,0x34}};
 static const EFI_GUID dell_ns_guid      = {0x417acee0, 0x6fa9, 0x4a82, {0x99,0xd7,0xf9,0xb1,0xdd,0x27,0x1e,0x48}};
+static const EFI_GUID hob_list_guid     = {0x7739f24c, 0x93d7, 0x11d4, {0x9a,0x3a,0x00,0x90,0x27,0x3f,0xc1,0x4d}};
 /* Dedicated vendor backup GUID for PerfBak_<VarStore> snapshots */
 static const EFI_GUID perf_bak_guid     = {0x9d7a31e2, 0x4b15, 0x4f0c, {0xa8,0x21,0x5e,0x73,0x91,0xc4,0x0b,0x55}};
 
@@ -325,6 +328,83 @@ static void print_bar_mb(EFI_SYSTEM *st, uint32_t mb) {
         print_dec(st, mb);
         puts16(st, L" MB");
     }
+}
+
+static uint64_t rdmsr_safe(uint32_t reg) {
+    uint32_t eax = 0, ebx = 0, ecx = 0, edx = 0;
+    __asm__ volatile ("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1), "c"(0));
+    if ((eax & 0x0FFF0FF0U) != 0x000A0650U || (edx & (1U << 5)) == 0) return 0xFFFFFFFFFFFFFFFFULL;
+    uint32_t lo = 0, hi = 0;
+    __asm__ volatile ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(reg));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static uint32_t read_pei_boot_mode(EFI_SYSTEM *st) {
+    if (!st->config_table) return 0xFFFFFFFFU;
+    for (UINTN i = 0; i < st->num_table_entries && i < 128; ++i) {
+        if (memcmp(&st->config_table[i].vendor_guid, &hob_list_guid, 16) == 0 && st->config_table[i].vendor_table) {
+            const uint8_t *p = (const uint8_t *)st->config_table[i].vendor_table;
+            uint16_t htype = *(const uint16_t *)(p + 0);
+            uint16_t hlen  = *(const uint16_t *)(p + 2);
+            if (htype == 0x0001 && hlen >= 56) {
+                return *(const uint32_t *)(p + 12); /* PHIT BootMode at +12 */
+            }
+        }
+    }
+    return 0xFFFFFFFFU;
+}
+
+static EFI_STATUS read_ec_0e9a(EFI_SYSTEM *st,
+                               DELL_EC_AGENT **out_ec, DELL_VAR2_PROTO **out_v2,
+                               uint8_t *out_val, int *via_which,
+                               EFI_STATUS *out_ec_loc, EFI_STATUS *out_ec_get,
+                               EFI_STATUS *out_v2_loc, EFI_STATUS *out_v2_get) {
+    *out_ec = 0; *out_v2 = 0; *via_which = 0;
+    *out_ec_loc = 0x800000000000000EULL; *out_ec_get = 0x800000000000000EULL;
+    *out_v2_loc = 0x800000000000000EULL; *out_v2_get = 0x800000000000000EULL;
+
+    DELL_EC_AGENT *ec = 0;
+    *out_ec_loc = st->boot->locate_protocol(&ec_agent_guid, 0, (void **)&ec);
+    if (*out_ec_loc == 0 && ec && ec->get_property && ec->set_property) {
+        *out_ec = ec;
+        uint64_t sz = 1; uint8_t v = 0xFF;
+        *out_ec_get = ec->get_property(ec, 0x0E9A, &dell_ns_guid, &sz, &v);
+        if (*out_ec_get == 0 && sz == 1) { *out_val = v; *via_which = 1; return 0; }
+    }
+
+    DELL_VAR2_PROTO *v2 = 0;
+    *out_v2_loc = st->boot->locate_protocol(&dell_var2_guid, 0, (void **)&v2);
+    if (*out_v2_loc == 0 && v2 && v2->get_property && v2->set_property) {
+        *out_v2 = v2;
+        uint64_t sz = 1; uint8_t v = 0xFF;
+        *out_v2_get = v2->get_property(v2, 0x0E9A, &dell_ns_guid, &sz, &v);
+        if (*out_v2_get == 0 && sz == 1) { *out_val = v; *via_which = 2; return 0; }
+    }
+    return 0x800000000000000EULL;
+}
+
+static EFI_STATUS clear_ec_0e9a(DELL_EC_AGENT *ec, DELL_VAR2_PROTO *v2, uint8_t *after_val) {
+    uint8_t zero = 0;
+    EFI_STATUS ws = 0x800000000000000EULL;
+    if (ec && ec->set_property && ec->get_property) {
+        ws = ec->set_property(ec, 0x0E9A, &dell_ns_guid, 1, &zero);
+        if (ws == 0) {
+            uint64_t sz = 1; uint8_t rb = 0xFF;
+            EFI_STATUS rs = ec->get_property(ec, 0x0E9A, &dell_ns_guid, &sz, &rb);
+            if (rs == 0 && sz == 1) { *after_val = rb; return rb == 0 ? 0 : 0x8000000000000007ULL; }
+            return rs;
+        }
+    }
+    if (v2 && v2->set_property && v2->get_property) {
+        ws = v2->set_property(v2, 0x0E9A, &dell_ns_guid, 1, &zero);
+        if (ws == 0) {
+            uint64_t sz = 1; uint8_t rb = 0xFF;
+            EFI_STATUS rs = v2->get_property(v2, 0x0E9A, &dell_ns_guid, &sz, &rb);
+            if (rs == 0 && sz == 1) { *after_val = rb; return rb == 0 ? 0 : 0x8000000000000007ULL; }
+            return rs;
+        }
+    }
+    return ws;
 }
 
 /* ---------------- Section 1: Read-Only PCIe Display & ReBAR Audit ---------------- */
@@ -745,20 +825,60 @@ static void esp_write_result_txt(EFI_FILE *root, const char *text, size_t len) {
     }
 }
 
-static void run_pending_job_and_reboot(EFI_SYSTEM *st, EFI_FILE *root, const perf_job_t *job, int ec_ok, uint8_t ec_val) {
+static void run_pending_job_and_reboot(EFI_SYSTEM *st, EFI_FILE *root, const perf_job_t *job,
+                                       int ec_ok, uint8_t ec_val, int via_which,
+                                       DELL_EC_AGENT *ec, DELL_VAR2_PROTO *v2,
+                                       EFI_STATUS ec_loc, EFI_STATUS ec_get,
+                                       EFI_STATUS v2_loc, EFI_STATUS v2_get) {
     puts16(st, L"\r\n[AUTO ONE-SHOT JOB DETECTED]\r\n");
     res_reset();
-    res_append_str("UEFI Hidden Performance Unlocker v1.0.0 - Pre-Boot Job Report\r\n");
+    res_append_str("UEFI Hidden Performance Unlocker v1.0.1 - Pre-Boot Job Report\r\n");
+
+    uint32_t boot_mode = read_pei_boot_mode(st);
+    res_append_str("PEI BootMode: "); res_append_hex(boot_mode, 8);
+    res_append_str(boot_mode == 4u ? " (BOOT_WITH_DEFAULT_SETTINGS)\r\n" :
+                   boot_mode == 0u ? " (NORMAL)\r\n" : "\r\n");
+
+    uint64_t msr194 = rdmsr_safe(0x194u);
+    uint64_t msre2  = rdmsr_safe(0xE2u);
+    if (msr194 != 0xFFFFFFFFFFFFFFFFULL) {
+        res_append_str("MSR 0x194: "); res_append_hex(msr194, 16);
+        res_append_str(((msr194 >> 20) & 1u) ? " [OC_LOCK=1]\r\n" : " [OC_LOCK=0 UNLOCKED]\r\n");
+    }
+    if (msre2 != 0xFFFFFFFFFFFFFFFFULL) {
+        res_append_str("MSR 0xE2 : "); res_append_hex(msre2, 16);
+        res_append_str(((msre2 >> 15) & 1u) ? " [CFG_LOCK=1]\r\n" : " [CFG_LOCK=0 UNLOCKED]\r\n");
+    }
+
     if (ec_ok) {
         res_append_str("Dell EC 0x0E9A: ");
         res_append_dec(ec_val);
-        res_append_str(ec_val == 1 ? " (WARNING: recovery latch SET)\r\n" : " (Clean)\r\n");
+        res_append_str(via_which == 1 ? " via EcStorageAgentDxe" : " via DellVariable2Dxe");
+        res_append_str(ec_val != 0 ? " (RECOVERY LATCH SET)\r\n" : " (Clean)\r\n");
+    } else {
+        res_append_str("Dell EC 0x0E9A: UNAVAILABLE (ec_loc=");
+        res_append_hex(ec_loc, 16); res_append_str(" ec_get="); res_append_hex(ec_get, 16);
+        res_append_str(" v2_loc="); res_append_hex(v2_loc, 16); res_append_str(" v2_get="); res_append_hex(v2_get, 16);
+        res_append_str(")\r\n");
     }
 
     if (job->action == PERF_JOB_ACTION_APPLY) {
         res_append_str("Action: APPLY (");
         res_append_dec(job->op_count);
         res_append_str(" ops)\r\n");
+        if (ec_ok && ec_val != 0) {
+            uint8_t ec_after = 0xFF;
+            EFI_STATUS clr = clear_ec_0e9a(ec, v2, &ec_after);
+            if (clr == 0) {
+                puts16(st, L"  [OK] Cleared Dell EC 0x0E9A -> 0x00 (verified)\r\n");
+                res_append_str("  [OK]   Cleared Dell EC 0x0E9A -> 0x00 (verified)\r\n");
+            } else {
+                puts16(st, L"  [FAIL] Clear EC 0x0E9A failed\r\n");
+                res_append_str("  [FAIL] Clear EC 0x0E9A failed (status=");
+                res_append_hex(clr, 16); res_append_str(" readback="); res_append_hex(ec_after, 2);
+                res_append_str(")\r\n");
+            }
+        }
         uint32_t ok_cnt = 0, skip_cnt = 0, fail_cnt = 0;
         for (uint32_t i = 0; i < job->op_count; ++i) {
             const perf_job_op_t *op = &job->ops[i];
@@ -842,26 +962,28 @@ static void apply_desktop_tier1(EFI_SYSTEM *st, int *did_write) {
 
 EFI_STATUS EfiMain(void *image, EFI_SYSTEM *st) {
     puts16(st, L"\r\n=================================================================\r\n");
-    puts16(st, L" UEFI Hidden Performance Auditor & Unlocker v1.0.0 (Dynamic HII)\r\n");
+    puts16(st, L" UEFI Hidden Performance Auditor & Unlocker v1.0.1 (Dynamic HII)\r\n");
     puts16(st, L"=================================================================\r\n");
 
-    /* Check Dell EC 0x0E9A recovery latch read-only if Dell protocols exist */
+    uint32_t boot_mode = read_pei_boot_mode(st);
+    puts16(st, L"PEI BootMode    : "); print_hex64(st, boot_mode, 8);
+    puts16(st, boot_mode == 4u ? L" (BOOT_WITH_DEFAULT_SETTINGS)\r\n" :
+               boot_mode == 0u ? L" (NORMAL)\r\n" : L"\r\n");
+
+    /* Check Dell EC 0x0E9A recovery latch with EcStorageAgentDxe -> DellVariable2Dxe fallback */
     DELL_EC_AGENT *ec = 0;
     DELL_VAR2_PROTO *v2 = 0;
     uint8_t ec_val = 0xFF;
-    int ec_ok = 0;
-    if (st->boot->locate_protocol(&ec_agent_guid, 0, (void **)&ec) == 0 && ec && ec->get_property) {
-        uint64_t sz = 1;
-        if (ec->get_property(ec, 0x0E9A, &dell_ns_guid, &sz, &ec_val) == 0 && sz == 1) ec_ok = 1;
-    } else if (st->boot->locate_protocol(&dell_var2_guid, 0, (void **)&v2) == 0 && v2 && v2->get_property) {
-        uint64_t sz = 1;
-        if (v2->get_property(v2, 0x0E9A, &dell_ns_guid, &sz, &ec_val) == 0 && sz == 1) ec_ok = 1;
-    }
+    int via_which = 0;
+    EFI_STATUS ec_loc = 0, ec_get = 0, v2_loc = 0, v2_get = 0;
+    int ec_ok = (read_ec_0e9a(st, &ec, &v2, &ec_val, &via_which, &ec_loc, &ec_get, &v2_loc, &v2_get) == 0);
     if (ec_ok) {
         puts16(st, L"Dell EC 0x0E9A  : ");
         print_hex64(st, ec_val, 2);
-        puts16(st, ec_val == 1 ? L" [WARNING: Recovery latch SET — PEI will reset Setup vars! Clear with cpu-ec-unlock first]\r\n"
-                               : L" (Clean)\r\n");
+        puts16(st, via_which == 1 ? L" (EcStorageAgentDxe)" : L" (DellVariable2Dxe)");
+        puts16(st, ec_val != 0 ? L" [WARNING: Recovery latch SET]\r\n" : L" (Clean)\r\n");
+    } else {
+        puts16(st, L"Dell EC 0x0E9A  : UNAVAILABLE\r\n");
     }
 
     audit_pcie_displays(st);
@@ -909,7 +1031,8 @@ EFI_STATUS EfiMain(void *image, EFI_SYSTEM *st) {
     EFI_FILE *esp_root = 0;
     if (esp_open_root(st, image, &esp_root)) {
         if (esp_read_and_delete_pending_job(esp_root, &g_job)) {
-            run_pending_job_and_reboot(st, esp_root, &g_job, ec_ok, ec_val);
+            run_pending_job_and_reboot(st, esp_root, &g_job, ec_ok, ec_val, via_which, ec, v2,
+                                       ec_loc, ec_get, v2_loc, v2_get);
             return 0;
         }
         if (esp_root->close) esp_root->close(esp_root);
@@ -966,6 +1089,14 @@ EFI_STATUS EfiMain(void *image, EFI_SYSTEM *st) {
     int did_write = 0;
 
     if (act == 'D') {
+        if (ec_ok && ec_val != 0) {
+            uint8_t ec_after = 0xFF;
+            if (clear_ec_0e9a(ec, v2, &ec_after) == 0) {
+                puts16(st, L"  [OK] Cleared Dell EC 0x0E9A -> 0x00 (verified)\r\n");
+            } else {
+                puts16(st, L"  [WARN] Could not clear EC 0x0E9A\r\n");
+            }
+        }
         apply_desktop_tier1(st, &did_write);
     } else if (act == 'M' && g_hii.knobs[KNOB_RT_MEM_TIMING].found) {
         const hii_knob_t *k = &g_hii.knobs[KNOB_RT_MEM_TIMING];
